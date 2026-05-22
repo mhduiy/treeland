@@ -905,10 +905,12 @@ void Helper::onSetOutputPowerMode(wlr_output_power_v1_set_mode_event *event)
 
 void Helper::onNewIdleInhibitor(wlr_idle_inhibitor_v1 *wlr_inhibitor)
 {
+    qWarning() << "[IDLE] onNewIdleInhibitor:" << wlr_inhibitor << "surface:" << wlr_inhibitor->surface;
     auto inhibitor = qw_idle_inhibitor_v1::from(wlr_inhibitor);
     m_idleInhibitors.append(inhibitor);
 
     connect(inhibitor, &qw_idle_inhibitor_v1::before_destroy, this, [this, inhibitor]() {
+        qWarning() << "[IDLE] idle inhibitor destroyed:" << inhibitor << "remaining:" << m_idleInhibitors.size();
         m_idleInhibitors.removeOne(inhibitor);
         updateIdleInhibitor();
     });
@@ -930,7 +932,12 @@ void Helper::onNewIdleInhibitor(wlr_idle_inhibitor_v1 *wlr_inhibitor)
 
 void Helper::updateIdleInhibitor()
 {
+    qWarning() << "[IDLE] updateIdleInhibitor: screensaverInhibited="
+               << m_screensaverInterfaceV1->isInhibited()
+               << "inhibitors:" << m_idleInhibitors.size();
+
     if (m_screensaverInterfaceV1->isInhibited()) {
+        qWarning() << "[IDLE] set_inhibited(true) by screensaver";
         m_idleNotifier->set_inhibited(true);
         return;
     }
@@ -941,11 +948,18 @@ void Helper::updateIdleInhibitor()
         if (toplevel)
             visible &= !toplevel->isMinimized();
 
+        qWarning() << "[IDLE] inhibitor check: surface=" << (*inhibitor)->surface
+                   << "mapped=" << wsurface->mapped()
+                   << "minimized=" << (toplevel ? toplevel->isMinimized() : false)
+                   << "visible=" << visible;
+
         if (visible) {
+            qWarning() << "[IDLE] set_inhibited(true) by visible inhibitor";
             m_idleNotifier->set_inhibited(true);
             return;
         }
     }
+    qWarning() << "[IDLE] set_inhibited(false)";
     m_idleNotifier->set_inhibited(false);
 }
 
@@ -1511,8 +1525,10 @@ void Helper::init(Treeland::Treeland *treeland)
     qw_xdg_foreign_v2::create(*m_server->handle(), *foreignRegistry);
 
     m_idleNotifier = qw_idle_notifier_v1::create(*m_server->handle());
+    qWarning() << "[IDLE] idle notifier created:" << m_idleNotifier;
 
     m_idleInhibitManager = qw_idle_inhibit_manager_v1::create(*m_server->handle());
+    qWarning() << "[IDLE] idle inhibit manager created:" << m_idleInhibitManager;
     connect(m_idleInhibitManager, &qw_idle_inhibit_manager_v1::notify_new_inhibitor, this, &Helper::onNewIdleInhibitor);
 
     m_screensaverInterfaceV1 = m_server->attach<ScreensaverInterfaceV1>();
@@ -1701,6 +1717,7 @@ bool Helper::beforeDisposeEvent(WSeat *seat, QWindow *targetWindow, QInputEvent 
 
     if (event->isInputEvent()) {
         m_idleNotifier->notify_activity(seat->nativeHandle());
+        qWarning() << "[IDLE] notify_activity: seat=" << seat->nativeHandle() << "type=" << event->type();
     }
     WSeat *targetSeat = seat;
     if (event->device()) {

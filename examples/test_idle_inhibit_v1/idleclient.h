@@ -5,7 +5,10 @@
 #include "idleinhibitv1.h"
 #include "idlenotifyv1.h"
 
+#include <QElapsedTimer>
 #include <QObject>
+
+#include <vector>
 
 class QWidget;
 class QTimer;
@@ -24,6 +27,8 @@ public:
 
     bool isValid() const;
 
+    void startMultiNotificationTest(struct ::wl_seat *seat);
+
 Q_SIGNALS:
     void idleStateChanged(bool idle);
 
@@ -37,12 +42,17 @@ private:
     void setupDBusInhibit();
     void releaseDBusInhibit();
     void executeCommand();
+    void multiCreateNotifB();
 
 private:
     std::unique_ptr<IdleNotifierV1> m_notifier;
     std::unique_ptr<IdleNotificationV1> m_notification;
     std::unique_ptr<IdleInhibitManagerV1> m_inhibitManager;
     std::unique_ptr<IdleInhibitorV1> m_inhibitor;
+
+    std::vector<std::unique_ptr<IdleNotificationV1>> m_notifications;
+    QElapsedTimer m_notifElapsed;
+    int m_notifCounter = 0;
 
     uint32_t m_idleTimeout = 0;
     uint32_t m_inhibitDuration = 0;

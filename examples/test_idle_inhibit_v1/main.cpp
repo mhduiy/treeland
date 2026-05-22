@@ -40,17 +40,35 @@ int main(int argc, char *argv[])
         "0");
     parser.addOption(dbusInhibitDurationOption);
 
+    QCommandLineOption multiNotificationOption(
+        QStringList() << "m" << "multi",
+        "Run multi-notification test: create multiple notifications from one notifier, "
+        "including creating new ones before previous ones timeout.");
+    parser.addOption(multiNotificationOption);
+
     parser.process(app);
 
     uint32_t idleTimeout = parser.value(idleTimeoutOption).toUInt();
     uint32_t inhibitDuration = parser.value(inhibitDurationOption).toUInt();
     uint32_t dbusInhibitDuration = parser.value(dbusInhibitDurationOption).toUInt();
     QString execCommand = parser.value(execOption);
+    bool multiMode = parser.isSet(multiNotificationOption);
 
     IdleClient client;
-    if (!client.initialize(idleTimeout, inhibitDuration, dbusInhibitDuration, execCommand)) {
-        qCritical("Failed to initialize idle client");
-        return 1;
+    if (multiMode) {
+        uint32_t dummyTimeout = 1000;
+        if (!client.initialize(dummyTimeout, 0, 0, QString())) {
+            qCritical("Failed to initialize idle client for multi-notification test");
+            return 1;
+        }
+        auto waylandApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        auto seat = waylandApp->seat();
+        client.startMultiNotificationTest(seat);
+    } else {
+        if (!client.initialize(idleTimeout, inhibitDuration, dbusInhibitDuration, execCommand)) {
+            qCritical("Failed to initialize idle client");
+            return 1;
+        }
     }
 
     qInfo() << "Idle client started. Press Ctrl+C to exit.";

@@ -7,6 +7,7 @@
 
 #include <QDBusInterface>
 #include <QDBusReply>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QProcess>
 #include <QTimer>
@@ -239,4 +240,142 @@ void IdleClient::executeCommand()
             });
 
     process->start(QStringLiteral("/bin/sh"), { QStringLiteral("-c"), m_execCommand });
+}
+
+void IdleClient::startMultiNotificationTest(struct ::wl_seat *seat)
+{
+    if (!m_notifier || !m_notifier->isInitialized()) {
+        qWarning("Notifier not initialized, cannot run multi-notification test");
+        return;
+    }
+
+    qInfo() << "";
+    qInfo() << "=============================================";
+    qInfo() << "  Multi-Notification Idle Test";
+    qInfo() << "  Verify: multiple notifications from one";
+    qInfo() << "  notifier work independently, and creating";
+    qInfo() << "  a new notification while previous one is";
+    qInfo() << "  still pending does not block the new one.";
+    qInfo() << "=============================================";
+    qInfo() << "";
+    qInfo() << "[TEST] Please DO NOT move mouse or press keys during the test (~30s)";
+    qInfo() << "[TEST] After test starts, stay idle and watch the output.";
+    qInfo() << "[TEST] If all notifications fire, move mouse to trigger resumed events.";
+    qInfo() << "";
+
+    m_notifications.clear();
+    m_notifCounter = 0;
+
+    m_notifElapsed.start();
+
+    multiCreateNotifB();
+}
+
+void IdleClient::multiCreateNotifB()
+{
+    m_notifCounter++;
+
+    auto waylandApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+    auto seat = waylandApp->seat();
+
+    int id = m_notifCounter;
+    qInfo() << QStringLiteral("[N-%1] Creating notification A with timeout=5000ms (at t=%2ms)")
+                   .arg(id)
+                   .arg(m_notifElapsed.elapsed());
+
+    auto notif = m_notifier->getIdleNotification(5000, seat);
+    if (!notif) {
+        qWarning("Failed to create notification A");
+        return;
+    }
+    m_notifications.push_back(std::move(notif));
+    auto *raw = m_notifications.back().get();
+
+    connect(raw, &IdleNotificationV1::idled, this, [this, id]() {
+        qInfo() << QStringLiteral("[N-%1] *** IDLED! (at t=%2ms) ***").arg(id).arg(m_notifElapsed.elapsed());
+    });
+    connect(raw, &IdleNotificationV1::resumed, this, [this, id]() {
+        qInfo() << QStringLiteral("[N-%1] resumed (at t=%2ms)").arg(id).arg(m_notifElapsed.elapsed());
+    });
+
+    int idB = id + 1;
+    QTimer::singleShot(2000, this, [this, idB]() {
+        auto waylandApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        auto seat = waylandApp->seat();
+
+        qInfo() << QStringLiteral("[N-%1] Creating notification B with timeout=1000ms (at t=%2ms)")
+                       .arg(idB)
+                       .arg(m_notifElapsed.elapsed());
+        qInfo() << QStringLiteral("      ^^^ A still has ~3s remaining, but we create B NOW!");
+
+        auto notif = m_notifier->getIdleNotification(1000, seat);
+        if (!notif) {
+            qWarning("Failed to create notification B");
+            return;
+        }
+        m_notifications.push_back(std::move(notif));
+        auto *raw = m_notifications.back().get();
+
+        connect(raw, &IdleNotificationV1::idled, this, [this, idB]() {
+            qInfo() << QStringLiteral("[N-%1] *** IDLED! (at t=%2ms) ***").arg(idB).arg(m_notifElapsed.elapsed());
+        });
+        connect(raw, &IdleNotificationV1::resumed, this, [this, idB]() {
+            qInfo() << QStringLiteral("[N-%1] resumed (at t=%2ms)").arg(idB).arg(m_notifElapsed.elapsed());
+        });
+
+        int idC = idB + 1;
+        QTimer::singleShot(1500, this, [this, idC]() {
+            auto waylandApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+            auto seat = waylandApp->seat();
+
+            qInfo() << QStringLiteral("[N-%1] Creating notification C with timeout=500ms (at t=%2ms)")
+                           .arg(idC)
+                           .arg(m_notifElapsed.elapsed());
+            qInfo() << QStringLiteral("      ^^^ Both A and B may still be pending!");
+
+            auto notif = m_notifier->getIdleNotification(500, seat);
+            if (!notif) {
+                qWarning("Failed to create notification C");
+                return;
+            }
+            m_notifications.push_back(std::move(notif));
+            auto *raw = m_notifications.back().get();
+
+            connect(raw, &IdleNotificationV1::idled, this, [this, idC]() {
+                qInfo() << QStringLiteral("[N-%1] *** IDLED! (at t=%2ms) ***").arg(idC).arg(m_notifElapsed.elapsed());
+            });
+            connect(raw, &IdleNotificationV1::resumed, this, [this, idC]() {
+                qInfo() << QStringLiteral("[N-%1] resumed (at t=%2ms)").arg(idC).arg(m_notifElapsed.elapsed());
+            });
+
+            int idD = idC + 1;
+            QTimer::singleShot(1500, this, [this, idD]() {
+                auto waylandApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+                auto seat = waylandApp->seat();
+
+                qInfo() << QStringLiteral("[N-%1] Creating notification D with timeout=0ms (at t=%2ms)")
+                               .arg(idD)
+                               .arg(m_notifElapsed.elapsed());
+                qInfo() << QStringLiteral("      ^^^ timeout=0 means fire immediately if idle!");
+
+                auto notif = m_notifier->getIdleNotification(0, seat);
+                if (!notif) {
+                    qWarning("Failed to create notification D");
+                    return;
+                }
+                m_notifications.push_back(std::move(notif));
+                auto *raw = m_notifications.back().get();
+
+                connect(raw, &IdleNotificationV1::idled, this, [this, idD]() {
+                    qInfo() << QStringLiteral("[N-%1] *** IDLED! (timeout=0, at t=%2ms) ***").arg(idD).arg(m_notifElapsed.elapsed());
+                });
+                connect(raw, &IdleNotificationV1::resumed, this, [this, idD]() {
+                    qInfo() << QStringLiteral("[N-%1] resumed (at t=%2ms)").arg(idD).arg(m_notifElapsed.elapsed());
+                });
+
+                qInfo() << "[TEST] All 4 notifications created. Waiting for them to fire...";
+                qInfo() << "[TEST] When all are done you can move mouse to see resumed events.";
+            });
+        });
+    });
 }
